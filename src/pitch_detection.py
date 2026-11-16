@@ -1,4 +1,4 @@
-"""Ước lượng tần số cơ bản của một nốt guitar bằng YIN."""
+"""Ước lượng tần số cơ bản bằng YIN hoặc tổng phổ điều hòa qua FFT."""
 
 from dataclasses import dataclass
 from math import ceil
@@ -7,6 +7,7 @@ import numpy as np
 from scipy.signal import correlate
 
 from src.preprocessing import remove_dc_offset
+from src.spectral_pitch import estimate_spectral_frame
 
 
 @dataclass(frozen=True)
@@ -73,8 +74,11 @@ def estimate_pitch(
     max_hz=880.0,
     yin_threshold=0.10,
     min_rms=0.001,
+    method="yin",
 ):
-    """Đo một nốt trên tín hiệu mono. Trả về None nếu cao độ thiếu ổn định."""
+    """Đo một nốt với method='yin' hoặc 'fft'. Trả về None nếu thiếu ổn định."""
+    if method not in ("yin", "fft"):
+        raise ValueError("Phương pháp phải là 'yin' hoặc 'fft'.")
     if not np.isfinite(sample_rate) or sample_rate <= 0:
         raise ValueError("Sampling rate phải hữu hạn và lớn hơn 0.")
     if not 0 < min_hz < max_hz < sample_rate / 2:
@@ -96,7 +100,10 @@ def estimate_pitch(
         rms = np.std(frame)
         if rms <= min_rms:
             continue
-        frequency = _estimate_frame(frame, sample_rate, max_lag, yin_threshold)
+        if method == "yin":
+            frequency = _estimate_frame(frame, sample_rate, max_lag, yin_threshold)
+        else:
+            frequency = estimate_spectral_frame(frame, sample_rate, min_hz, max_hz)
         if frequency is not None and min_hz <= frequency <= max_hz:
             frequencies.append(frequency)
 

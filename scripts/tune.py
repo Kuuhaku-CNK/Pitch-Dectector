@@ -24,6 +24,10 @@ def main():
     )
     parser.add_argument("wav", type=Path, help="Đường dẫn đến file WAV đã tiền xử lý.")
     parser.add_argument(
+        "--method", choices=("yin", "fft"), default="yin",
+        help="Thuật toán nhận diện. yin tìm chu kỳ, fft dùng tổng phổ điều hòa.",
+    )
+    parser.add_argument(
         "--raw", action="store_true", help="Tiền xử lý WAV thô trước khi đo."
     )
     parser.add_argument(
@@ -42,7 +46,7 @@ def main():
         sample_rate, signal = load_wav(args.wav)
         if args.raw:
             *_, signal = preprocess_audio(signal, sample_rate)
-        pitch = estimate_pitch(signal, sample_rate)
+        pitch = estimate_pitch(signal, sample_rate, method=args.method)
     except (OSError, ValueError, EOFError, NotImplementedError) as error:
         print(f"Lỗi đọc hoặc phân tích WAV: {error}", file=sys.stderr)
         return 1
@@ -60,6 +64,7 @@ def main():
     if args.string_number is not None:
         target = f"Dây {args.string_number} buông ({target})"
 
+    print(f"Phương pháp: {args.method}")
     print(f"Cao độ đo được: {pitch.frequency_hz:.2f} Hz ({advice.detected_note})")
     print(f"Mục tiêu: {target}, {advice.target_hz:.2f} Hz")
     print(f"Độ lệch: {advice.cents:+.2f} cent")
