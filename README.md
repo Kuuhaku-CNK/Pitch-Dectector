@@ -256,37 +256,3 @@ Các tham số khung và độ ổn định giống nhau giúp đối chiếu ha
 
 Độ lệch tính theo `1200 × log₂(f₀ / f_đích)`. Với dung sai mặc định, dưới −5 cent thì siết dây để tăng cao độ, trên +5 cent thì nới dây để hạ cao độ, và trong khoảng [−5, +5] cent thì dây đạt yêu cầu. Script `scripts/tune.py` in cả nốt đo được, nốt đích, tần số, số cent và chỉ dẫn.
 
-### Gọi từ Python
-
-```python
-from src.audioloader import load_wav
-from src.pitch_detection import estimate_pitch
-from src.tuning import tuning_advice
-
-sample_rate, signal = load_wav("data/processed/Dây 6/E2_01_processed.wav")
-pitch = estimate_pitch(signal, sample_rate, method="fft")  # Hoặc method="yin".
-
-if pitch is not None:
-    advice = tuning_advice(pitch.frequency_hz, string_number=6)
-    print(pitch.frequency_hz, advice.target_note, advice.cents, advice.status)
-```
-
-### Kiểm tra trên dữ liệu của project
-
-| Kết quả trên 38 WAV đã tiền xử lý | YIN | FFT |
-|---|---:|---:|
-| Có cao độ ổn định | 37 | 38 |
-| Nốt đo khớp nhãn tên file | 37 | 37 |
-| Có kết quả nhưng khác nhãn | 0 | 1 |
-| Yêu cầu gảy lại | 1 | 0 |
-
-YIN yêu cầu gảy lại với `Dây 2/C4_processed.wav`. FFT trả về khoảng 261,60 Hz, tương ứng C4. Với `Dây 4/G2_processed.wav`, YIN trả về khoảng 98,04 Hz (G2), còn FFT trả về khoảng 195,99 Hz (G3), lệch nhau một quãng tám. Mẫu này cần được đối chiếu với bản thu và cao độ tham chiếu để đánh giá nguyên nhân. Độ ổn định giữa các khung vẫn có thể đi kèm một lỗi quãng tám có hệ thống.
-
-Các con số trên đo mức khớp với nhãn hiện có trên bộ dữ liệu nhỏ. Kiểm tra sai số Hz/cent của bộ đo cần thêm tín hiệu có tần số đã biết. Bộ kiểm thử `tests/test_pitch_methods.py` tạo 96 trường hợp lên dây cho mỗi phương pháp, gồm sáu dây, bốn mức lệch −105/−12/0/+13 cent và bốn sampling rate 8000/22050/44100/48000 Hz. Tín hiệu có điều hòa thứ hai mạnh hơn thành phần cơ bản, biên độ suy giảm, DC và nhiễu. Kiểm thử yêu cầu sai số dưới 1 cent và đúng trạng thái chỉnh dây.
-
-Các kiểm tra bổ sung bao gồm sóng sin, mất thành phần cơ bản nhưng còn điều hòa 2 và 3, im lặng, DC, nhiễu trắng, tín hiệu ngắn, âm ngoài dải và hai nốt nối tiếp. Chạy bằng lệnh sau từ thư mục gốc.
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
