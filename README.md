@@ -1,6 +1,8 @@
-# Tiền xử lý và kiểm tra cao độ nốt guitar
+# Nhận diện cao độ và lên dây guitar
 
 Dự án chuẩn bị các đoạn WAV nốt đơn để phân tích cao độ bằng FFT và tự tương quan (Autocorrelation, viết tắt là ACF). Với mỗi lần gảy, chương trình đọc WAV, chuyển về mono, loại DC offset, tìm điểm bắt đầu của tiếng đàn và lưu một đoạn dài tối thiểu **1 giây**. Script kiểm tra dùng pYIN để đối chiếu cao độ trước và sau khi cắt.
+
+Bộ lên dây có hai phương pháp đo tần số cơ bản từ WAV, gồm YIN dựa trên chu kỳ và tổng phổ điều hòa qua FFT. Cả hai tính độ lệch so với nốt đích để chỉ dẫn chỉnh dây. Xem [cách chạy và giải thích thuật toán](#7-nhận-diện-cao-độ-và-chỉnh-dây).
 
 ## 1. Cài đặt trên Windows
 
@@ -38,11 +40,15 @@ Project/
 │   └── pitch_check.csv      # Tạo khi chạy kiểm tra cao độ
 ├── scripts/
 │   ├── scripts.py          # Tiền xử lý một file hoặc cả bộ
-│   └── check_pitch.py      # Đối chiếu cao độ bằng pYIN
+│   ├── check_pitch.py      # Đối chiếu cao độ bằng pYIN
+│   └── tune.py             # Đo cao độ và hướng dẫn chỉnh dây
 └── src/
     ├── __init__.py
     ├── audioloader.py      # Đọc WAV, đổi kiểu mẫu và gộp kênh
-    └── preprocessing.py    # Loại DC, tìm onset, cắt frame và lưu WAV
+    ├── preprocessing.py    # Loại DC, tìm onset, cắt frame và lưu WAV
+    ├── pitch_detection.py  # Chọn YIN/FFT, chia khung và tổng hợp kết quả
+    ├── spectral_pitch.py   # Nhận diện trong miền tần số bằng tổng phổ điều hòa
+    └── tuning.py           # Đổi Hz sang nốt và tính độ lệch cent
 ```
 
 Đưa sáu thư mục đã cắt từ `D:\DSP\Filter` vào `data/raw/`. Trong dự án này, `raw` là các **file từng lần gảy đã tách từ bản thu dài**. Giữ bản thu dài riêng để đối chiếu lời đọc tên nốt, số dây và thứ tự thu.
@@ -114,7 +120,7 @@ File đầu vào:  [ khoảng nền ][ gảy ][           tiếng đàn ngân   
 
 - **FFT** là cách tính phổ tần số. Trong phổ, các đỉnh cho biết thành phần nào mạnh. Tiếng guitar thường có **tần số cơ bản** `f₀` và các **họa âm** gần `2f₀`, `3f₀`, v.v. Ví dụ với C4 khoảng `261,63 Hz`, các họa âm đầu có thể xuất hiện gần `523` và `785 Hz`. Đỉnh mạnh nhất có thể là một họa âm, vì vậy nên đọc cả cụm đỉnh. Khi FFT dùng toàn bộ 1 giây mẫu mà không đệm thêm, khoảng cách giữa các bin là `1 Hz`. Độ chính xác ước lượng còn phụ thuộc vào cửa sổ, độ nhiễu và cách chọn đỉnh.
 - **Tự tương quan (ACF)** đo mức giống nhau giữa tín hiệu và bản sao của nó sau khi dịch một số mẫu. Nếu tín hiệu lặp sau khoảng `L` mẫu, tần số có thể ước lượng bằng `f₀ ≈ sample_rate / L`. Ở `44.100 Hz`, E2 có chu kỳ gần `535` mẫu. Chọn nhầm điểm lặp dài gấp đôi có thể cho kết quả thấp một quãng tám.
-- **pYIN** là bộ dò cao độ được gọi trong `check_pitch.py` để đối chiếu dữ liệu. Hai script trong cây thư mục trên dùng để tiền xử lý và kiểm tra bằng pYIN. Các khái niệm FFT và ACF giải thích cách có thể phân tích WAV đầu ra ở bước nhận diện cao độ của đồ án. [Tài liệu librosa về ước lượng tần số cơ bản](https://librosa.org/doc/dev/auto_tutorials/01-intro/03-f0.html)
+- **pYIN** là bộ dò cao độ được gọi trong `check_pitch.py` để đối chiếu dữ liệu. Bộ lên dây ở mục 7 có YIN và tổng phổ điều hòa qua FFT, được cài đặt bằng NumPy và SciPy. [Tài liệu librosa về ước lượng tần số cơ bản](https://librosa.org/doc/dev/auto_tutorials/01-intro/03-f0.html)
 
 ## 4. Code thực hiện các bước
 
@@ -125,7 +131,7 @@ File đầu vào:  [ khoảng nền ][ gảy ][           tiếng đàn ngân   
 | `preprocessing.py → short_time_rms()` | Duyệt các cửa sổ ngắn và trả về chỉ số đầu cửa sổ cùng giá trị RMS tương ứng. |
 | `preprocessing.py → detect_onset()` | Tính ngưỡng RMS, rồi trả về vị trí đầu cửa sổ đầu tiên vượt ngưỡng. Nếu không tìm thấy, hàm báo lỗi. |
 | `preprocessing.py → preprocess_audio()` | Điều phối loại DC và tìm onset. Đổi thời gian bỏ attack và độ dài frame sang số mẫu, kiểm tra đủ dữ liệu rồi cắt. Trả về `signal_dc, onset_index, frame_start, frame_end, frame`. `frame_end` là biên phải, nên số mẫu bằng `frame_end - frame_start`. |
-| `preprocessing.py → save_processed_wav()` | Tạo thư mục đích khi cần và ghi frame thành WAV mono float32. Phép đổi kiểu có thể làm tròn nhẹ giá trị mẫu. Cửa sổ Hann chỉ được chọn khi phân tích phổ ở bước kiểm tra. |
+| `preprocessing.py → save_processed_wav()` | Tạo thư mục đích khi cần và ghi frame thành WAV mono float32. Phép đổi kiểu có thể làm tròn nhẹ giá trị mẫu. Bộ nhận diện FFT áp dụng cửa sổ Hann khi phân tích từng khung. |
 | `scripts/scripts.py → main()` | Đọc tham số dòng lệnh, duyệt WAV trong `data/raw/`, gọi các hàm tiền xử lý và lưu file có hậu tố `_processed.wav`. Mỗi file có thông tin onset, vị trí frame hoặc lỗi riêng. |
 | `scripts/check_pitch.py → note_from_filename(), measure_pitch(), main()` | Đọc nhãn nốt từ tên, đo cao độ cho từng cặp raw và processed, tính độ lệch và xuất CSV. |
 
@@ -186,4 +192,67 @@ pYIN đọc mỗi file dưới dạng mono ở `22.050 Hz` trong bộ nhớ. Nó
 | `kiem_tra` | Trạng thái dùng để lọc các dòng cần nghe lại, đối chiếu nhãn hoặc tìm đầu ra bị thiếu. |
 
 **Cent** là đơn vị đo khoảng cách cao độ theo tỷ lệ tần số. Một bán cung bằng **100 cent** và một quãng tám bằng **1.200 cent**. Script dùng `1200 × log₂(f_đo / f_tham_chiếu)`. Giá trị dương nghĩa là đo cao hơn tham chiếu, giá trị âm nghĩa là thấp hơn.
+
+## 7. Nhận diện cao độ và chỉnh dây
+
+### Chạy trên WAV
+
+Mở PowerShell ở thư mục gốc của project. Để chỉnh dây, gảy **một dây buông** và chọn số dây bằng `--string`. Dây 1 là dây mỏng nhất. Tùy chọn `--raw` gọi phần tiền xử lý hiện có trước khi đo.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.tune "data/processed/Dây 6/E2_01_processed.wav" --string 6
+.\.venv\Scripts\python.exe -m scripts.tune "data/raw/Dây 6/D#2_01.wav" --raw --string 6
+.\.venv\Scripts\python.exe -m scripts.tune "data/processed/Dây 1/A4_processed.wav"
+.\.venv\Scripts\python.exe -m scripts.tune "data/processed/Dây 6/E2_01_processed.wav" --string 6 --method fft
+```
+
+Bộ nhận diện có `--method yin` và `--method fft`. Mặc định là `yin`. Dùng cùng WAV, số dây và dung sai khi đối chiếu hai phương pháp.
+
+Bỏ `--string` để xem nốt gần nhất và độ lệch so với nốt đó, chẳng hạn khi phân tích một nốt bấm phím. Khi có `--string 6`, mục tiêu luôn là E2. Bản thu `D#2_01.wav` đo được khoảng **77,44 Hz (D♯2)**, thấp hơn E2 **107,62 cent**, nên chương trình chỉ dẫn **siết dây**. Có thể đổi dung sai mặc định ±5 cent bằng `--tolerance`.
+
+| Dây buông | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| Nốt chuẩn | E4 | B3 | G3 | D3 | A2 | E2 |
+| Tần số (Hz) | 329,63 | 246,94 | 196,00 | 146,83 | 110,00 | 82,41 |
+
+### Phương pháp 1: dùng YIN để tìm chu kỳ
+
+1. **Chia khung và kiểm tra mức tín hiệu.** `estimate_pitch()` nhận tín hiệu mono và sampling rate gốc, trừ DC rồi chia khung. Với dải mặc định 55–880 Hz, khung dài 120 ms và dịch 30 ms. Khung 120 ms chứa gần 10 chu kỳ của E2 và WAV dài một giây cho 30 khung đầy đủ. Code bỏ qua khung có RMS quanh mức trung bình không vượt 0,001 trên thang biên độ WAV đã chuyển sang float.
+2. **Tính sai khác tại các độ trễ.** `_yin_difference()` dùng `d(τ) = Σ[x[n] − x[n+τ]]²`, với cùng số hạng ở mọi độ trễ `τ`. Nếu dịch khoảng một chu kỳ, hai dãy mẫu gần trùng nhau và `d(τ)` nhỏ. Khai triển bình phương cho hai tổng năng lượng và một tích chéo. Code lấy hai tổng năng lượng từ tổng tích lũy của `x²` và tính tích chéo ở các độ trễ bằng tương quan qua FFT. FFT ở đây phục vụ phép tính độ giống nhau theo độ trễ.
+3. **Chọn độ trễ từ hàm sai khác chuẩn hóa.** `_estimate_frame()` chia `d(τ)` cho trung bình của `d(1), …, d(τ)`. Trong các đáy cục bộ, code chọn đáy đầu tiên có giá trị chuẩn hóa dưới 0,10. Hai hoặc ba lần chu kỳ cũng có thể cho đáy sâu. Chọn đáy đầu tiên giúp giảm lỗi chọn các bội đó. Khung bị bỏ qua nếu thiếu đáy đạt ngưỡng hoặc tần số ước lượng nằm ngoài dải tìm kiếm. [Bài báo gốc về YIN của de Cheveigné và Kawahara](https://www.ee.columbia.edu/~dpwe/papers/deChevK02-yin.pdf)
+4. **Nội suy chu kỳ và đổi sang Hz.** Vị trí đáy ban đầu là một số nguyên mẫu. Code dùng giá trị sai khác ở đáy và hai điểm liền kề để nội suy parabol, rồi tính `f₀ = sample_rate / độ_trễ_nội_suy`. Ví dụ, khoảng 535,1 mẫu ở 44.100 Hz tương ứng với khoảng 82,41 Hz.
+5. **Kiểm tra độ ổn định giữa các khung.** Code lấy trung vị của các tần số hợp lệ và giữ các khung nằm trong ±30 cent quanh trung vị. Nếu nhóm này chiếm hơn một nửa tổng số khung, trung vị của nhóm là kết quả cuối cùng. Nếu thiếu đồng thuận, hàm trả về `None` và CLI yêu cầu gảy lại.
+
+### Phương pháp 2: dùng FFT và tổng phổ điều hòa
+
+Hàm `estimate_spectral_frame()` trong `src/spectral_pitch.py` nhận một khung và tìm cấu trúc điều hòa trong phổ. Ý tưởng là một nốt có các đỉnh gần `f₀, 2f₀, 3f₀, …`, nên có thể chấm điểm mỗi tần số ứng viên bằng tổng đóng góp của những thành phần này. [Tài liệu Harmonic Summation của AudioLabs](https://www.audiolabs-erlangen.de/resources/MIR/FMP/C8/C8S2_SalienceRepresentation.html)
+
+1. **Nhân cửa sổ Hann.** Trừ trung bình khung rồi nhân `w[n] = 0,5 − 0,5 cos(2πn/(N−1))`. Việc giảm biên độ ở hai đầu khung giúp giảm rò rỉ phổ khi tính FFT. Dữ liệu WAV gốc vẫn được đọc theo sampling rate của file.
+2. **Tính phổ biên độ.** Dùng `rfft` với độ dài `next_fast_len(4N)`. Đệm zero giúp lấy mẫu phổ dày hơn để nội suy vị trí đỉnh. Khả năng phân biệt hai thành phần gần nhau vẫn phụ thuộc thời lượng khung và cửa sổ. Mỗi bin `k` ứng với `k × sample_rate / fft_size` Hz.
+3. **Chấm điểm ứng viên.** Với mỗi ứng viên `f` trong 55–880 Hz, nội suy biên độ phổ `A(hf)` tại năm vị trí điều hòa. Điểm được tính theo `S(f) = Σ[h=1..5] sqrt(A(hf)) / sqrt(h)`. Nén căn bậc hai giúp các thành phần yếu đóng góp rõ hơn khi một điều hòa có biên độ lớn. Trọng số `1/sqrt(h)` giảm ảnh hưởng của các bậc cao. Chọn ứng viên có điểm lớn nhất.
+4. **Tinh chỉnh các đỉnh.** Với mỗi bậc `h`, tìm đỉnh cục bộ quanh `hf` trong khoảng ±`sample_rate/N` Hz. Giữ đỉnh cao ít nhất 5% đỉnh mạnh nhất trong dải 55–4400 Hz, giới hạn theo Nyquist. Nội suy parabol trên log biên độ ở đỉnh và hai bin kề cho tần số `f_h` chính xác hơn. [Nội suy đỉnh phổ của Julius O. Smith](https://www.dsprelated.com/freebooks/sasp/Quadratic_Interpolation_Spectral_Peaks.html)
+5. **Kiểm tra cấu trúc phổ.** Cần có đỉnh bậc 1 hoặc ít nhất hai đỉnh ở các bậc khác. Năng lượng trong vùng ±`2 × sample_rate/N` Hz quanh các đỉnh được giữ phải chiếm ít nhất 60% tổng năng lượng phổ. Các điều kiện này giúp loại khung nhiễu và giảm việc suy diễn tần số thấp từ một đỉnh cao riêng lẻ.
+6. **Ước lượng tần số cơ bản.** Khớp các đỉnh theo mô hình `f_h ≈ h f₀` bằng bình phương tối thiểu có trọng số. Với `a_h` là biên độ đỉnh, nghiệm là `f₀ = Σ(a_h h f_h) / Σ(a_h h²)`. Khung được chấp nhận khi tần số cuối cùng nằm trong dải cấu hình.
+
+Các tham số năm điều hòa, trọng số, ngưỡng 5% và ngưỡng 60% là lựa chọn thiết kế của bản cài đặt này. Hàm chỉ dùng mẫu âm thanh và sampling rate để đo, còn tên file dùng cho đối chiếu kết quả thực nghiệm.
+
+### Phần dùng chung của hai phương pháp
+
+Hai phương pháp cùng dùng khung 120 ms, bước dịch 30 ms, ngưỡng RMS 0,001 và kiểm tra đồng thuận ±30 cent quanh trung vị. Cần hơn một nửa tổng số khung đồng thuận. Với đoạn một giây có 30 khung, cần ít nhất 16 khung. `PitchEstimate` trả về tần số, số khung ổn định và tổng số khung.
+
+| Nội dung | YIN | FFT và tổng phổ điều hòa |
+|---|---|---|
+| Đại lượng trực tiếp tìm kiếm | Độ trễ lặp của dạng sóng | Các vị trí điều hòa trong phổ |
+| Vai trò FFT | Tính nhanh tích tương quan trong hàm sai khác | Tạo phổ biên độ để tìm cấu trúc điều hòa |
+| Nội suy | Đáy của hàm sai khác | Đỉnh log biên độ phổ |
+| Điểm thuận lợi | Khai thác tính tuần hoàn của cả dạng sóng | Quan sát và khai thác vị trí nhiều điều hòa |
+| Nguồn sai số | Chọn nhầm chu kỳ, tiếng đàn biến đổi hoặc nhiều nhiễu | Điều hòa yếu, đỉnh nhiễu, lệch tính điều hòa, nhầm quãng tám |
+
+Các tham số khung và độ ổn định giống nhau giúp đối chiếu hai phương pháp trên cùng điều kiện. Bộ hiện tại xử lý WAV một nốt ngoại tuyến. Tốc độ dịch khung mô tả bước phân tích trong file.
+
+### Chỉ dẫn chỉnh dây trong `src/tuning.py`
+
+`tuning_advice()` đổi tần số sang số MIDI theo công thức `69 + 12 × log₂(f₀ / 440)`, trong đó MIDI 69 là A4 ở 440 Hz. Làm tròn số MIDI cho biết nốt gần nhất. Số MIDI của dây buông đã chọn cho biết nốt đích. Tần số đích được tính bằng `440 × 2^((MIDI_đích − 69) / 12)`.
+
+Độ lệch tính theo `1200 × log₂(f₀ / f_đích)`. Với dung sai mặc định, dưới −5 cent thì siết dây để tăng cao độ, trên +5 cent thì nới dây để hạ cao độ, và trong khoảng [−5, +5] cent thì dây đạt yêu cầu. Script `scripts/tune.py` in cả nốt đo được, nốt đích, tần số, số cent và chỉ dẫn.
 
