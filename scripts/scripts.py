@@ -3,7 +3,18 @@ import sys
 from pathlib import Path
 
 from src.audioloader import load_wav
-from src.preprocessing import preprocess_audio, save_processed_wav
+from src.preprocessing import (
+    design_fir_bandpass_kaiser,
+    preprocess_audio,
+    save_processed_wav,
+)
+
+
+DEFAULT_FC1_HZ = 60.0
+DEFAULT_FC2_HZ = 500.0
+DEFAULT_DELTA_OMEGA = 0.004
+DEFAULT_DELTA_P = 0.01
+DEFAULT_DELTA_S = 0.001
 
 
 def main():
@@ -27,6 +38,32 @@ def main():
         type=float,
         default=100,
         help="Thời gian bỏ qua sau onset tính bằng mili giây. Mặc định là 100.",
+    )
+    parser.add_argument(
+        "--fc1",
+        type=float,
+        default=DEFAULT_FC1_HZ,
+        help=f"Tần số cắt dưới của bộ lọc FIR (Hz). Mặc định là {DEFAULT_FC1_HZ}.",
+    )
+    parser.add_argument(
+        "--fc2",
+        type=float,
+        default=DEFAULT_FC2_HZ,
+        help=f"Tần số cắt trên của bộ lọc FIR (Hz). Mặc định là {DEFAULT_FC2_HZ}.",
+    )
+    parser.add_argument(
+        "--delta-omega",
+        type=float,
+        default=DEFAULT_DELTA_OMEGA,
+        help=(
+            "Độ rộng dải quá độ của bộ lọc FIR (rad/mẫu). "
+            f"Mặc định là {DEFAULT_DELTA_OMEGA}."
+        ),
+    )
+    parser.add_argument(
+        "--no-filter",
+        action="store_true",
+        help="Tắt bước lọc dải thông FIR Kaiser (chỉ chạy loại DC và cắt frame).",
     )
     args = parser.parse_args()
 
@@ -66,6 +103,7 @@ def main():
     successful = 0
     failed = 0
     skipped = 0
+    filter_cache = {}
 
     print(f"Tìm thấy {len(input_files)} file WAV.")
 
@@ -84,12 +122,39 @@ def main():
         try:
             sample_rate, signal = load_wav(input_path)
 
-            signal_dc, onset_index, frame_start, frame_end, frame = (
+            fir_taps = None
+            if not args.no_filter:
+                if sample_rate not in filter_cache:
+                    h, _, info = design_fir_bandpass_kaiser(
+                        sample_rate,
+                        args.fc1,
+                        args.fc2,
+                        args.delta_omega,
+                        delta_p=DEFAULT_DELTA_P,
+                        delta_s=DEFAULT_DELTA_S,
+                    )
+                    if not info["specs"]["passed"]:
+                        raise ValueError(
+                            f"Bộ lọc FIR chưa đạt chỉ tiêu ở {sample_rate} Hz "
+                            f"(As={info['specs']['actual_As_db']:.2f} dB)."
+                        )
+                    filter_cache[sample_rate] = (h, info)
+                    print(
+                        f"\n[FIR Kaiser @ {sample_rate} Hz] "
+                        f"fc1={args.fc1} Hz, fc2={args.fc2} Hz, "
+                        f"delta_omega={args.delta_omega}, N={info['N']}, "
+                        f"beta={info['beta']:.4f}, "
+                        f"As={info['specs']['actual_As_db']:.2f} dB"
+                    )
+                fir_taps = filter_cache[sample_rate][0]
+
+            signal_processed, onset_index, frame_start, frame_end, frame = (
                 preprocess_audio(
                     signal,
                     sample_rate,
                     frame_duration_ms=args.frame_ms,
                     attack_skip_ms=args.skip_ms,
+                    fir_taps=fir_taps,
                 )
             )
 

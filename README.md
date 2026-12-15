@@ -45,7 +45,7 @@ Project/
 └── src/
     ├── __init__.py
     ├── audioloader.py      # Đọc WAV, đổi kiểu mẫu và gộp kênh
-    ├── preprocessing.py    # Loại DC, tìm onset, cắt frame và lưu WAV
+    ├── preprocessing.py    # Loại DC, lọc FIR Kaiser, tìm onset, cắt frame và lưu WAV
     ├── pitch_detection.py  # Chọn YIN/FFT, chia khung và tổng hợp kết quả
     ├── spectral_pitch.py   # Nhận diện trong miền tần số bằng tổng phổ điều hòa
     └── tuning.py           # Đổi Hz sang nốt và tính độ lệch cent
@@ -85,6 +85,15 @@ signal_dc[n] = signal[n] − mean(signal)
 ```
 
 Sau phép trừ, trung bình của toàn file gần 0. Phần dao động quanh đường giữa vẫn có cùng khoảng cách giữa các mẫu, nên thao tác này đưa waveform về quanh 0 mà không đổi tốc độ dao động. Trừ DC giúp giảm đóng góp tại `0 Hz` trong phổ của đoạn được trừ trung bình và giảm phần năng lượng nền do offset khi tính RMS. Một frame cắt ra vẫn có thể có trung bình khác 0 vì code đã trừ trung bình trên cả file. Tiếng ù, lời nói và tiếng dây khác đều là tín hiệu biến thiên theo thời gian, nên vẫn có thể xuất hiện sau bước này.
+
+### Bộ lọc dải thông FIR (cửa sổ Kaiser)
+
+Để giữ lại dải tần số hữu ích của tiếng đàn guitar và loại bỏ nhiễu ngoài dải (nhiễu tần thấp như tiếng ù hoặc nhiễu rít tần cao) mà không làm méo pha dạng sóng, `preprocessing.py` cài đặt sẵn bộ lọc **FIR thông dải Loại I** (chiều dài lẻ `N`, đối xứng chẵn quanh tâm `alpha = (N − 1) / 2`, pha tuyến tính) thiết kế theo phương pháp **cửa sổ Kaiser**.
+
+- **Thiết kế (`design_fir_bandpass_kaiser()`):** Quy đổi `fc1_hz`, `fc2_hz` sang tần số góc chuẩn hóa `omega_c1`, `omega_c2`. Từ độ gợn sóng cho phép (`delta_p`, `delta_s`) và độ rộng dải quá độ `delta_omega`, hàm tính độ suy hao `A = −20 log₁₀(min(delta_p, delta_s))`, tham số hình dạng `beta` và chiều dài lẻ `N`, rồi nhân đáp ứng xung lý tưởng `hd` với cửa sổ Kaiser `w` (dùng hàm Bessel `bessel_i0()`). Đáp ứng tần số được kiểm tra bằng rFFT đệm không; nếu chưa đạt chỉ tiêu, `N` tự động tăng thêm `2` mẫu cho đến khi đạt.
+- **Áp dụng lọc (`apply_fir_bandpass()`):** Đệm phản chiếu (`reflect`) thêm `alpha` mẫu ở hai đầu tín hiệu rồi thực hiện tích chập `valid`. Cách này giữ nguyên độ dài tín hiệu, giảm méo biên và bù đúng độ trễ nhóm `alpha` mẫu để vị trí onset không bị lệch.
+
+Trong `preprocess_audio()`, bước lọc FIR chạy ngay sau `remove_dc_offset()` khi truyền `fir_taps`. Khi chạy qua `scripts/scripts.py`, chương trình mặc định thiết kế và áp dụng bộ lọc FIR Kaiser với `fc1 = 60 Hz`, `fc2 = 500 Hz` và `delta_omega = 0,004 rad/mẫu` (bao phủ dải tần số cơ bản của nốt đơn guitar trong bộ dữ liệu từ D♯2 khoảng `77,8 Hz` đến A4 `440 Hz`, đồng thời loại nhiễu ngoài dải); có thể đổi các thông số này qua tham số dòng lệnh hoặc tắt bằng `--no-filter`.
 
 ### RMS và onset
 
@@ -128,11 +137,16 @@ File đầu vào:  [ khoảng nền ][ gảy ][           tiếng đàn ngân   
 |---|---|
 | `audioloader.py → load_wav()` | Dùng SciPy đọc WAV. Chuyển PCM số nguyên sang float theo thang của kiểu dữ liệu. Ví dụ `int16` được chia cho `32768`. Với PCM không dấu, đưa mức giữa về 0 rồi đổi thang. WAV đã là float giữ thang biên độ. Hàm kiểm tra file rỗng, giá trị không hữu hạn và số kênh, sau đó trả về `sample_rate, signal`. |
 | `preprocessing.py → remove_dc_offset()` | Kiểm tra tín hiệu mono và trừ trung bình toàn file. |
+| `preprocessing.py → bessel_i0(), kaiser_beta(), kaiser_window()` | Tính hàm Bessel `I₀`, tham số hình dạng `beta` và tạo cửa sổ Kaiser độ dài `N`. |
+| `preprocessing.py → ideal_bandpass_impulse()` | Tính đáp ứng xung lý tưởng của bộ lọc thông dải đối xứng qua tâm `alpha`. |
+| `preprocessing.py → compute_fir_frequency_response(), evaluate_bandpass_specs()` | Tính đáp ứng tần số bằng rFFT đệm không và kiểm tra sai số dải thông, dải chặn. |
+| `preprocessing.py → design_fir_bandpass_kaiser()` | Thiết kế bộ lọc FIR thông dải Loại I bằng cửa sổ Kaiser và tự tăng `N` khi cần. |
+| `preprocessing.py → apply_fir_bandpass()` | Đệm phản chiếu `alpha` mẫu hai đầu và tích chập `valid` để lọc và bù trễ pha tuyến tính. |
 | `preprocessing.py → short_time_rms()` | Duyệt các cửa sổ ngắn và trả về chỉ số đầu cửa sổ cùng giá trị RMS tương ứng. |
 | `preprocessing.py → detect_onset()` | Tính ngưỡng RMS, rồi trả về vị trí đầu cửa sổ đầu tiên vượt ngưỡng. Nếu không tìm thấy, hàm báo lỗi. |
-| `preprocessing.py → preprocess_audio()` | Điều phối loại DC và tìm onset. Đổi thời gian bỏ attack và độ dài frame sang số mẫu, kiểm tra đủ dữ liệu rồi cắt. Trả về `signal_dc, onset_index, frame_start, frame_end, frame`. `frame_end` là biên phải, nên số mẫu bằng `frame_end - frame_start`. |
+| `preprocessing.py → preprocess_audio()` | Điều phối loại DC, lọc FIR thông dải (nếu truyền `fir_taps`) và tìm onset. Đổi thời gian bỏ attack và độ dài frame sang số mẫu, kiểm tra đủ dữ liệu rồi cắt. Trả về `signal_processed, onset_index, frame_start, frame_end, frame`. `frame_end` là biên phải, nên số mẫu bằng `frame_end - frame_start`. |
 | `preprocessing.py → save_processed_wav()` | Tạo thư mục đích khi cần và ghi frame thành WAV mono float32. Phép đổi kiểu có thể làm tròn nhẹ giá trị mẫu. Bộ nhận diện FFT áp dụng cửa sổ Hann khi phân tích từng khung. |
-| `scripts/scripts.py → main()` | Đọc tham số dòng lệnh, duyệt WAV trong `data/raw/`, gọi các hàm tiền xử lý và lưu file có hậu tố `_processed.wav`. Mỗi file có thông tin onset, vị trí frame hoặc lỗi riêng. |
+| `scripts/scripts.py → main()` | Đọc tham số dòng lệnh, thiết kế bộ lọc FIR Kaiser theo từng sampling rate (`--fc1`, `--fc2`, `--delta-omega`, mặc định `60–500 Hz`, `0,004`; tắt bằng `--no-filter`), duyệt WAV trong `data/raw/`, gọi `preprocess_audio()` và lưu file `_processed.wav`. |
 | `scripts/check_pitch.py → note_from_filename(), measure_pitch(), main()` | Đọc nhãn nốt từ tên, đo cao độ cho từng cặp raw và processed, tính độ lệch và xuất CSV. |
 
 ## 5. Chạy tiền xử lý
@@ -153,6 +167,8 @@ Chạy các lệnh từ thư mục gốc `Project`. Trong `-m scripts.scripts`, 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.scripts --frame-ms 1000 --skip-ms 100
 ```
+
+Lệnh trên chạy trọn quy trình tiền xử lý trong `preprocess_audio()` cho toàn bộ dữ liệu chỉ trong một lần chạy: loại DC offset, lọc dải thông FIR Kaiser (mặc định `--fc1 60`, `--fc2 500`, `--delta-omega 0.004`), ước lượng onset theo RMS, bỏ đoạn attack và cắt frame đầu ra. Sau đó bạn chỉ cần chạy tiếp bước kiểm tra hoặc nhận diện cao độ ở mục 6 và mục 7. Nếu muốn đổi dải lọc hoặc bỏ qua bước lọc FIR để đối chiếu, thêm `--fc1`, `--fc2`, `--delta-omega` hoặc `--no-filter`.
 
 Script bỏ qua đầu ra đã tồn tại. Nếu `data/processed/` đang chứa bộ 200 ms hoặc bộ chạy với thông số cũ, đổi tên thư mục đó để lưu riêng trước khi tạo bộ mới. Nếu chỉ muốn làm lại một nốt, chuyển riêng file processed cũ của nốt đó ra khỏi thư mục đầu ra, rồi chạy lại với `--file`.
 
